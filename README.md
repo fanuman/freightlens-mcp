@@ -1,5 +1,7 @@
 # FreightLens MCP
 
+[![CI](https://github.com/fanuman/freightlens-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/fanuman/freightlens-mcp/actions/workflows/ci.yml)
+
 An [MCP](https://modelcontextprotocol.io) server that lets AI apps such as Claude Desktop read freight documents
 and check invoices against quotes in [FreightLens](https://github.com/fanuman/freight-doc-intelligence).
 
@@ -7,8 +9,9 @@ and check invoices against quotes in [FreightLens](https://github.com/fanuman/fr
 > including the formatted amounts (`USD 56.00`). The model only explains results; it never does arithmetic,
 > and it cannot approve or reject documents.
 
-**Status:** works locally over stdio with Claude Desktop and the MCP Inspector. Remote deployment and OAuth
-are next (see [Roadmap](#roadmap)). All data is synthetic, from FreightLens's own generator.
+**Status:** works over stdio (Claude Desktop) and as a stateless HTTP service in Docker, tested in CI.
+OAuth comes next, and only then a public deployment (see [Roadmap](#roadmap)). All data is synthetic,
+from FreightLens's own generator.
 
 ## What you can ask
 
@@ -62,6 +65,12 @@ login, tenant isolation and validation all stay in FreightLens.
   only UUIDs as document ids, so model input can never change the API path.
 - **Tool annotations** mark which tools are read-only and which are idempotent, so a host can decide when to ask
   the user for approval.
+- **Stateless over HTTP.** No sessions are kept, so any copy of the server can answer any request: it can run
+  behind a load balancer and scale out without sticky sessions.
+- **Not public until it has auth.** Today the server logs in to FreightLens with one account from `.env`, so
+  anyone who could reach it would act as that account. It listens on `127.0.0.1` by default, DNS rebinding
+  protection is always on, and it will not be deployed publicly before OAuth maps each caller to their own
+  FreightLens company.
 
 ## Quick start
 
@@ -99,17 +108,45 @@ Settings → Desktop app → Extensions → Local MCP servers → Edit config, t
 
 Restart Claude Desktop. The server finds its `.env` on its own, so no other settings are needed.
 
+### Run it as an HTTP service
+
+```bash
+freightlens-mcp --transport http        # MCP at http://127.0.0.1:8765/mcp, health check at /healthz
+```
+
+Or in Docker, next to a local FreightLens (secrets are passed at run time and are never in the image):
+
+```bash
+docker build -t freightlens-mcp .
+docker run --rm -d --name freightlens-mcp -p 127.0.0.1:8765:8765 --env-file .env \
+  -e FREIGHTLENS_API_URL=http://host.docker.internal:8000 freightlens-mcp
+```
+
+Connect any MCP client that supports Streamable HTTP (for example the MCP Inspector) to
+`http://localhost:8765/mcp`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MCP_TRANSPORT` / `--transport` | `stdio` | `stdio` or `http` |
+| `MCP_HOST` / `--host` | `127.0.0.1` | Address to listen on (the Docker image uses `0.0.0.0`) |
+| `MCP_PORT` / `--port` | `8765` | Port to listen on |
+| `MCP_ALLOWED_HOSTS` | none | Extra `Host` names to accept, comma-separated (for example `mcp.example.com`). Requests for any other host are refused with `421`. |
+
 ## Development
 
 ```bash
-pytest          # 28 tests: the API client against a fake API, the server through a real MCP client
+pytest          # 33 tests: client, server (in-process MCP client) and HTTP (real uvicorn server)
 ruff check . && ruff format --check .
 mypy            # strict
 ```
 
 The server tests connect a real MCP `Client` to the server in-process and send real `tools/list`,
-`tools/call`, `resources/read` and `prompts/get` requests. FreightLens is faked with `httpx.MockTransport`,
-so the tests need no API, database or network.
+`tools/call`, `resources/read` and `prompts/get` requests. The HTTP tests start the real web app with uvicorn
+and check MCP calls, the health check, host checking and that no session is created. FreightLens is faked with
+`httpx.MockTransport`, so no API or database is needed.
+
+GitHub Actions runs ruff, mypy and pytest on Python 3.11 and 3.13, and builds the Docker image and waits for
+its health check, on every push and pull request.
 
 ```
 src/freightlens_mcp/
@@ -119,13 +156,17 @@ src/freightlens_mcp/
 tests/
   test_client.py
   test_server.py
+  test_http.py
+Dockerfile              non-root image; settings and secrets arrive at run time
+.github/workflows/ci.yml
 ```
 
 ## Roadmap
 
 - [x] Local server over stdio: three tools, a resource template, a prompt, 28 tests
-- [ ] Remote server over Streamable HTTP, deployed to AWS
+- [x] Stateless Streamable HTTP transport, health check, DNS rebinding protection, Docker image, CI
 - [ ] OAuth 2.1 instead of a password in `.env`, with each caller mapped to their own FreightLens company
+- [ ] Deploy to AWS (ECS Fargate, Terraform) once OAuth is in place
 - [ ] Threat model (tool poisoning, confused deputy, token passthrough)
 - [ ] Tool-selection evaluation: does the model pick the right tool with the right arguments, and does it ever
       do arithmetic itself?
