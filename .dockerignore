@@ -1,0 +1,13 @@
+# Never sent to Docker: secrets, local environments, git history, caches and test output.
+.env
+venv/
+.venv/
+.git/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.DS_Store
+tests/

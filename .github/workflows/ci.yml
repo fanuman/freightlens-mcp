@@ -1,0 +1,69 @@
+name: CI
+
+# Runs on every push to main and on every pull request.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read   # the workflow can read the code and nothing else
+
+concurrency:       # a newer push cancels the older run of the same branch
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.13"]   # the oldest version we support, and the one we develop on
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install the project and the dev tools
+        run: pip install -e ".[dev]"
+
+      - name: Lint and format
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Type check (strict)
+        run: mypy
+
+      - name: Tests (FreightLens is faked, so no API or database is needed)
+        run: pytest -q
+
+  # Builds the same image that will be deployed, starts it, and waits for its health check.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t freightlens-mcp .
+
+      # Placeholder settings: the health check never calls FreightLens, so nothing real is needed.
+      - name: Start it and wait for the health check
+        run: |
+          docker run -d --name mcp -p 8765:8765 \
+            -e FREIGHTLENS_API_URL=http://freightlens.invalid \
+            -e FREIGHTLENS_EMAIL=ci@example.com \
+            -e FREIGHTLENS_PASSWORD=not-a-secret \
+            freightlens-mcp
+          for attempt in $(seq 1 30); do
+            curl -fs http://localhost:8765/healthz && exit 0
+            sleep 1
+          done
+          docker logs mcp
+          exit 1

@@ -255,4 +255,4 @@ def test_main_stops_with_a_clear_message_when_settings_are_missing(monkeypatch: 
         monkeypatch.delenv(name, raising=False)
 
     with pytest.raises(SystemExit, match="Missing settings"):
-        main()
+        main([])
