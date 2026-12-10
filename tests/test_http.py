@@ -15,7 +15,8 @@ import uvicorn
 from mcp import Client
 
 from freightlens_mcp.client import FreightLensClient, Settings
-from freightlens_mcp.server import create_http_app, create_server
+from freightlens_mcp.http_app import create_http_app
+from freightlens_mcp.server import create_server
 
 SETTINGS = Settings(api_url="http://freightlens.test", email="ops@example.com", password="s3cret")
 SUMMARY = {

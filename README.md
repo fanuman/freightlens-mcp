@@ -65,6 +65,9 @@ login, tenant isolation and validation all stay in FreightLens.
   only UUIDs as document ids, so model input can never change the API path.
 - **Tool annotations** mark which tools are read-only and which are idempotent, so a host can decide when to ask
   the user for approval.
+- **Tools are plain functions, grouped by topic.** Each receives its dependencies through the SDK's request
+  context (`ctx`, hidden from the model), so adding a tool means writing one function and one `register` line,
+  and per-caller authentication can later change one module instead of every tool.
 - **Stateless over HTTP.** No sessions are kept, so any copy of the server can answer any request: it can run
   behind a load balancer and scale out without sticky sessions.
 - **Not public until it has auth.** Today the server logs in to FreightLens with one account from `.env`, so
@@ -150,9 +153,18 @@ its health check, on every push and pull request.
 
 ```
 src/freightlens_mcp/
-  client.py   HTTP client for the FreightLens API (login, token refresh, clear errors)
-  views.py    what the tools return: small typed models, money formatted by code
-  server.py   the MCP tools, resource template and prompt
+  client.py            HTTP client for the FreightLens API (login, token refresh, clear errors)
+  views.py             what the tools return: small typed models, money formatted by code
+  context.py           shared dependencies, handed to each handler through the SDK's context
+  errors.py            FreightLens failures -> MCP tool and resource errors
+  tools/               one module per topic, each with a register() that lists its tools
+    documents.py       list_documents, get_document
+    reconciliation.py  reconcile_invoice
+  resources.py         the document resource template
+  prompts.py           explain_discrepancies
+  server.py            create_server(): assembles the parts above
+  http_app.py          the web app: /mcp (stateless) and /healthz
+  cli.py               the freightlens-mcp command: stdio or HTTP
 tests/
   test_client.py
   test_server.py

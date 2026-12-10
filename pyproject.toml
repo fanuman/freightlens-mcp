@@ -17,7 +17,7 @@ dependencies = [
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
 
 [project.scripts]
-freightlens-mcp = "freightlens_mcp.server:main"
+freightlens-mcp = "freightlens_mcp.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

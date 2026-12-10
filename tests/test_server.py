@@ -14,8 +14,9 @@ import pytest
 from mcp import Client
 from mcp.shared.exceptions import MCPError
 
+from freightlens_mcp.cli import main
 from freightlens_mcp.client import FreightLensClient, Settings
-from freightlens_mcp.server import create_server, main
+from freightlens_mcp.server import create_server
 
 pytestmark = pytest.mark.anyio
 
