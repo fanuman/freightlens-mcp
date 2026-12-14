@@ -1,0 +1,18 @@
+# Local identity provider for development. Keycloak logs users in and issues the OAuth tokens
+# that the MCP server checks. Admin console: http://localhost:8080
+name: freightlens-mcp
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.6
+    command: start-dev
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+
+volumes:
+  keycloak-data:
