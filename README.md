@@ -9,9 +9,10 @@ and check invoices against quotes in [FreightLens](https://github.com/fanuman/fr
 > including the formatted amounts (`USD 56.00`). The model only explains results; it never does arithmetic,
 > and it cannot approve or reject documents.
 
-**Status:** works over stdio (Claude Desktop) and as a stateless HTTP service in Docker, tested in CI.
-OAuth comes next, and only then a public deployment (see [Roadmap](#roadmap)). All data is synthetic,
-from FreightLens's own generator.
+**Status:** works over stdio (Claude Desktop) and as a stateless HTTP service in Docker, tested in CI. Over HTTP
+every request needs a Keycloak access token made for this server. Next: token exchange, so each caller sees only
+their own company's documents; then a public deployment (see [Roadmap](#roadmap)). All data is synthetic, from
+FreightLens's own generator.
 
 ## What you can ask
 
@@ -122,7 +123,9 @@ Or in Docker, next to a local FreightLens (secrets are passed at run time and ar
 ```bash
 docker build -t freightlens-mcp .
 docker run --rm -d --name freightlens-mcp -p 127.0.0.1:8765:8765 --env-file .env \
-  -e FREIGHTLENS_API_URL=http://host.docker.internal:8000 freightlens-mcp
+  -e FREIGHTLENS_API_URL=http://host.docker.internal:8000 \
+  -e KEYCLOAK_JWKS_URL=http://host.docker.internal:8080/realms/freightlens/protocol/openid-connect/certs \
+  freightlens-mcp
 ```
 
 Connect any MCP client that supports Streamable HTTP (for example the MCP Inspector) to
@@ -134,19 +137,48 @@ Connect any MCP client that supports Streamable HTTP (for example the MCP Inspec
 | `MCP_HOST` / `--host` | `127.0.0.1` | Address to listen on (the Docker image uses `0.0.0.0`) |
 | `MCP_PORT` / `--port` | `8765` | Port to listen on |
 | `MCP_ALLOWED_HOSTS` | none | Extra `Host` names to accept, comma-separated (for example `mcp.example.com`). Requests for any other host are refused with `421`. |
+| `KEYCLOAK_ISSUER` | required for HTTP | Who issues tokens, e.g. `http://localhost:8080/realms/freightlens`. Must equal the token's `iss`. |
+| `MCP_RESOURCE_URL` | required for HTTP | This server's public URL, e.g. `http://localhost:8765/mcp`. Must be in the token's `aud`. |
+| `KEYCLOAK_JWKS_URL` | issuer + `/protocol/openid-connect/certs` | Where to download Keycloak's public keys, when that address differs from the issuer (Docker). |
+| `MCP_AUTH` | on | `none` turns token checks off, for a quick local try or CI only. |
+
+### Authentication (HTTP)
+
+The HTTP server is an OAuth 2.1 **resource server**: it checks tokens but never sees a password.
+[Keycloak](https://www.keycloak.org) logs users in and signs their tokens (`docker compose up -d` starts it
+locally, see `compose.yml`).
+
+On every request the server (`auth.py`) checks the token's signature against Keycloak's published public keys
+(RS256 only), then that `iss` is the configured issuer, that `aud` contains `MCP_RESOURCE_URL` and that it has
+not expired. The MCP SDK then requires the `freightlens:read` scope and answers for the server:
+
+| Request | Answer |
+|---|---|
+| No token, or one that fails a check | `401`, with a `WWW-Authenticate` header pointing to the metadata below |
+| Valid token without `freightlens:read` | `403 insufficient_scope` |
+| Valid token | the MCP request runs |
+
+`GET /.well-known/oauth-protected-resource/mcp` (RFC 9728) tells a client which authorization server to log in
+with. Without the Keycloak settings the HTTP server refuses to start, unless `MCP_AUTH=none` is set on purpose.
+
+**Not yet:** the server still calls FreightLens with its own service account, so it knows *who* is asking but
+does not yet limit them to their own company. Exchanging the caller's token for one made for FreightLens
+(RFC 8693 token exchange) is the next step.
 
 ## Development
 
 ```bash
-pytest          # 33 tests: client, server (in-process MCP client) and HTTP (real uvicorn server)
+pytest          # 57 tests: client, server (in-process MCP client), HTTP (real uvicorn server) and auth
 ruff check . && ruff format --check .
 mypy            # strict
 ```
 
 The server tests connect a real MCP `Client` to the server in-process and send real `tools/list`,
 `tools/call`, `resources/read` and `prompts/get` requests. The HTTP tests start the real web app with uvicorn
-and check MCP calls, the health check, host checking and that no session is created. FreightLens is faked with
-`httpx.MockTransport`, so no API or database is needed.
+and check MCP calls, the health check, host checking and that no session is created. The auth tests sign tokens
+with a key pair made for each run and check that forged, expired, wrongly addressed and `alg: none` tokens are
+refused, both by the verifier and by the running server. FreightLens and Keycloak are faked with
+`httpx.MockTransport`, so no API, database or Keycloak is needed.
 
 GitHub Actions runs ruff, mypy and pytest on Python 3.11 and 3.13, and builds the Docker image and waits for
 its health check, on every push and pull request.
@@ -164,12 +196,15 @@ src/freightlens_mcp/
   prompts.py           explain_discrepancies
   server.py            create_server(): assembles the parts above
   http_app.py          the web app: /mcp (stateless) and /healthz
-  cli.py               the freightlens-mcp command: stdio or HTTP
+  auth.py              checks Keycloak access tokens for the HTTP server
+  cli.py               the freightlens-mcp command: stdio or HTTP (HTTP needs auth settings)
 tests/
   test_client.py
   test_server.py
   test_http.py
+  test_auth.py
 Dockerfile              non-root image; settings and secrets arrive at run time
+compose.yml             Keycloak for local development
 .github/workflows/ci.yml
 ```
 
@@ -177,7 +212,9 @@ Dockerfile              non-root image; settings and secrets arrive at run time
 
 - [x] Local server over stdio: three tools, a resource template, a prompt, 28 tests
 - [x] Stateless Streamable HTTP transport, health check, DNS rebinding protection, Docker image, CI
-- [ ] OAuth 2.1 instead of a password in `.env`, with each caller mapped to their own FreightLens company
+- [x] OAuth 2.1 resource server: HTTP requests need a Keycloak token (signature, issuer, audience, expiry, scope)
+- [ ] Token exchange (RFC 8693), so each caller is mapped to their own FreightLens company instead of a
+      service account
 - [ ] Deploy to AWS (ECS Fargate, Terraform) once OAuth is in place
 - [ ] Threat model (tool poisoning, confused deputy, token passthrough)
 - [ ] Tool-selection evaluation: does the model pick the right tool with the right arguments, and does it ever

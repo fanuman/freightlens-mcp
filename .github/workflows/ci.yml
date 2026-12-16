@@ -58,6 +58,7 @@ jobs:
         run: |
           docker run -d --name mcp -p 8765:8765 \
             -e FREIGHTLENS_API_URL=http://freightlens.invalid \
+            -e MCP_AUTH=none \
             -e FREIGHTLENS_EMAIL=ci@example.com \
             -e FREIGHTLENS_PASSWORD=not-a-secret \
             freightlens-mcp
